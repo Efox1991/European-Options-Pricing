@@ -1,141 +1,121 @@
-# Price Prediction
+# European Option Pricing
 
-Binary classification model for next-day return direction prediction using
-walk-forward validation with purge and embargo.
+Prices a European call and put using three methods and compares results in a single output table.
 
 
 ## Overview
 
-This script downloads OHLCV data for a configurable ticker via yfinance,
-alongside SPY (market proxy) and VIX (volatility index) for macro context.
-It engineers a feature set of lagged log returns, standard technical
-indicators, and macro regime features, then trains two models: a
-RandomForestClassifier and a Logistic Regression baseline. Both are evaluated
-using expanding-window walk-forward validation with purge and embargo applied
-at each fold boundary to prevent data leakage.
+The script implements Black-Scholes, a binomial tree, and Monte Carlo simulation
+to price the same European call and put option. Because all three methods target
+the same theoretical price under the same assumptions, the output demonstrates
+both the correctness of each implementation and the convergence behaviour of the
+numerical methods toward the analytical benchmark.
 
 
 ## Features
 
-- Binary classification target: 1 if next-day log return is positive, else 0
-- Technical features: lagged returns, ATR, RSI, OBV first difference
-- Macro features: SPY return, VIX level, VIX daily change
-- Regime features: 200-day MA flag, volatility regime flag
-- Beta-adjusted residual return isolating the stock-specific component
-- Expanding-window walk-forward validation across configurable fold count
-- Purge and embargo at each fold boundary following Lopez de Prado (2018)
-- Per-fold and aggregate metrics: accuracy, precision, recall, F1
-- Naive majority-class baseline for comparison
-- Feature importances from the final fold Random Forest
-- Three-panel plot: per-fold accuracy, cumulative signal return vs
-  buy-and-hold, RF predicted probability distribution
+- Black-Scholes closed-form pricing for calls and puts
+- Cox-Ross-Rubinstein binomial tree with configurable step count
+- Monte Carlo simulation under geometric Brownian motion with reported
+  standard error per price estimate
+- Put-call parity check confirming analytical consistency
+- Tabulated comparison of all three methods with differences from benchmark
 
 
 ## Installation
 
-Clone the repository and install the required dependencies:
-
 ```bash
-
-git clone https://github.com/Efox1991/Markowitz-Portfolio-Optimization-Model.git
-
-cd Markowitz-Portfolio-Optimization-Model
-
 pip install -r requirements.txt
-
 ```
+
+Tested on Python 3.10+.
 
 
 ## Usage
 
-Edit the configuration block at the top of `price_prediction.py`:
+All parameters are defined in the configuration block at the top of the script:
 
 ```python
-TICKER        = "GOOGL"
-SPY_TICKER    = "SPY"
-VIX_TICKER    = "^VIX"
-PERIOD        = "5y"
-INTERVAL      = "1d"
-N_FOLDS       = 5
-MIN_TRAIN_ROWS = 200
-PURGE_ROWS    = 14
-EMBARGO_ROWS  = 5
-RF_N_TREES    = 500
-RF_MAX_DEPTH  = 5
-LR_C          = 1.0
-RANDOM_SEED   = 42
+S = 100.0        # Spot price
+K = 105.0        # Strike price
+R = 0.05         # Risk-free rate (annualised, continuously compounded)
+T = 1.0          # Time to expiration in years
+SIGMA = 0.2      # Annualised volatility
+N_STEPS = 100    # Binomial tree time steps
+N_SIMS = 500_000 # Monte Carlo simulation paths
+SEED = 42        # Random seed for reproducibility
 ```
 
-Then run:
+Run the script directly:
 
 ```bash
-python price_prediction.py
+python options_pricer.py
 ```
 
 
 ## Output
 
-- Fold-by-fold progress with training size, test size, and accuracy per model
-- Per-fold metrics table: accuracy, precision, recall, F1 for both models
-- Aggregate metrics table across the full out-of-sample period
-- Naive majority-class baseline accuracy for reference
-- Random Forest feature importances ranked by mean decrease in Gini impurity
-- Three-panel plot: per-fold accuracy bars, cumulative signal vs buy-and-hold,
-  RF predicted probability distribution
+The script prints two sections:
+
+**Put-call parity check** confirms that the Black-Scholes call and put prices
+satisfy C - P = S - K * exp(-rT) to floating-point precision.
+
+**Comparison table** shows the call and put price from each method alongside
+a notes column reporting the binomial tree difference from Black-Scholes and
+the Monte Carlo standard error. Example output at default parameters:
+
+Put-Call Parity Check (Black-Scholes)
+
+C - P         = 0.120910
+
+S - K*exp(rT) = 0.120910
+
+Difference    = 0.00e+00
+European Option Pricing Comparison
+
+S=100.0, K=105.0, r=0.05, T=1.0, sigma=0.2
+
+Call Price Put Price                                  Notes
+
+Method
+
+Black-Scholes (analytical)       8.0214    7.9004                   Analytical benchmark
+
+Binomial Tree (n=100)            8.0262    7.9053  Diff vs BS: call +0.0049, put +0.0049
+
+Monte Carlo (n=100,000 sims)     8.0238    7.9092            SE: call 0.0187, put 0.0147
+
+The binomial error of +0.0049 is discretisation error at n=100 steps; it falls
+toward zero as N_STEPS increases. The Monte Carlo standard error reflects
+sampling noise and falls proportionally to 1 / sqrt(N_SIMS).
 
 
 ## Limitations
 
-- Daily equity returns are close to unpredictable. Accuracy meaningfully above
-  the majority-class baseline over many folds would be notable. Results near
-  50-55% are expected and do not indicate a broken implementation.
-- No transaction costs, slippage, or position sizing are modelled. Signal
-  return in the plot is not a realistic backtest.
-- Features use only price, volume, and two macro series. Order book data,
-  earnings calendars, sentiment, and alternative data are excluded.
-- The model is retrained at each fold boundary but not updated within a fold.
-  A production system would retrain more frequently.
-- Purge and embargo reduce the effective training size at each boundary.
-  With short PERIOD settings or many folds this can produce very small
-  training sets, which the validate_fold_sizes function will flag.
-
-## Interpretation of Results
-
-**Analysis of the Results:**
-
--Accuracy oscillates around 50% across all five folds with no consistent 
- direction. Folds 2 and 4 are marginally above 50%, folds 1, 3, and 5 are below it. 
--This pattern is indistinguishable from noise. The signal return lines sit close to 
- zero for most of the test period and only pick up slightly in the final fold.
--Not enough to claim a signal.
--Buy and hold compounds roughly 140% over the same period which would be a better 
- strategy.
-
-**Why this is expected:**
-
--GOOGL is a large-cap, heavily traded, and extensively analysed stock. Price and 
- volume data is available to every participant in the market. Any pattern that 
- exists in lagged returns or standard technical indicators gets arbitraged away quickly 
- because thousands of quantitative strategies are already looking for these patterns. 
--This is the efficient market hypothesis operating in practice.
--The probability distribution in panel 3 confirms this: the histogram is roughly 
- bell-shaped and centred near 0.5, meaning the model has no confident predictions 
- in either direction. 
--A model with a signal would show more entries at 0 and 1 in the histogram in panel 3.
-
-## Reference
-
-Lopez de Prado, M. (2018). Advances in Financial Machine Learning. Wiley.
-The purge and embargo methodology follows Chapter 7.
+- **European options only.** The Black-Scholes formula has no closed form for
+  American options with early exercise. The binomial tree can be extended to
+  handle these, but that extension is not implemented here.
+- **Constant volatility.** All three methods assume sigma is fixed over the
+  life of the option. Real markets exhibit a volatility smile and term
+  structure that this model ignores.
+- **No dividends.** The underlying is assumed to pay no dividends. Continuous
+  dividend yield can be incorporated via a straightforward adjustment to the
+  drift term, but is outside the scope of this implementation.
+- **Log-normal returns.** Geometric Brownian motion underpins all three
+  methods. Fat tails and jumps observed in real asset returns are not captured.
+- **Single-path Monte Carlo.** The simulation draws terminal prices directly
+  from the GBM closed form rather than stepping through time. This is correct
+  for European options but cannot be extended to path-dependent payoffs
+  (barriers, Asians) without modification.
 
 
 ## Dependencies
 
-- yfinance
-- pandas
 - numpy
-- scikit-learn
-- matplotlib
+- scipy
+- pandas
+
+See requirements.txt for pinned versions.
 
 ## License
 
